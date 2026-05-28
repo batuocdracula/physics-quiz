@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Hệ thống Học tập Vật Lý</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: sans-serif; text-align: center; background: #f4f4f9; padding: 20px; }
+        #webcam-container { margin: 10px auto; width: 300px; height: 225px; border: 3px solid #333; }
+        .box { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); width: 80%; max-width: 500px; margin: 10px auto; }
+    </style>
+</head>
+<body>
+
+    <h1>Hệ thống Học tập (Câu <span id="count">0</span>/15)</h1>
+
+    <div id="camera-section">
+        <div id="webcam-container"></div>
+        <button onclick="capture()">Chụp cảm xúc nhận câu hỏi</button>
+    </div>
+
+    <div id="quiz-section" class="box" style="display:none;">
+        <h3 id="question-text"></h3>
+        <button onclick="showExplanation()">Xem lời giải</button>
+        <button onclick="reviewPrevious()" id="btn-back" style="display:none;">Quay lại</button>
+    </div>
+
+    <div id="feedback-section" class="box" style="display:none;">
+        <p id="explanation-text"></p>
+        <button onclick="nextQuestion()">Tiếp theo</button>
+    </div>
+
+    <canvas id="radarChart" class="box" style="display:none;"></canvas>
+
+    <script>
+        const URL = "https://teachablemachine.withgoogle.com/models/FgWJIeD9j8/";
+        
+        // 1. DỮ LIỆU 30 CÂU HỎI
+        const questionsData = {
+            easy: [
+                {"subject": "Động học", "text": "Đơn vị vận tốc hệ SI?", "explanation": "Là m/s."},
+                {"subject": "Động học", "text": "Chuyển động thẳng đều có gia tốc bằng?", "explanation": "Bằng 0."},
+                {"subject": "Động lực học", "text": "Định luật 2 Newton?", "explanation": "F = m*a."},
+                {"subject": "Động lực học", "text": "Trọng lực hướng?", "explanation": "Thẳng đứng hướng xuống."},
+                {"subject": "Năng lượng", "text": "Công thức tính công?", "explanation": "A = F.s.cos(alpha)."},
+                {"subject": "Năng lượng", "text": "Thế năng phụ thuộc?", "explanation": "Độ cao và khối lượng."},
+                {"subject": "Động học", "text": "Vật rơi tự do v sau 1s (g=10)?", "explanation": "10 m/s."},
+                {"subject": "Động học", "text": "Quỹ đạo ném ngang?", "explanation": "Parabol."},
+                {"subject": "Động lực học", "text": "Định luật 1 Newton là gì?", "explanation": "Định luật quán tính."},
+                {"subject": "Động lực học", "text": "Ma sát nghỉ xuất hiện khi?", "explanation": "Vật chưa chuyển động."},
+                {"subject": "Năng lượng", "text": "Đơn vị động năng?", "explanation": "Joule (J)."},
+                {"subject": "Năng lượng", "text": "Động năng phụ thuộc?", "explanation": "m và v^2."},
+                {"subject": "Động học", "text": "v trung bình là?", "explanation": "Tổng S / Tổng t."},
+                {"subject": "Động lực học", "text": "Phản lực sàn?", "explanation": "Vuông góc mặt sàn."},
+                {"subject": "Năng lượng", "text": "Cơ năng rơi tự do?", "explanation": "Bảo toàn."}
+            ],
+            hard: [
+                {"subject": "Động học", "text": "Gia tốc chuyển động tròn đều hướng?", "explanation": "Vào tâm."},
+                {"subject": "Động lực học", "text": "Lực hướng tâm là?", "explanation": "Hợp lực các lực thành phần."},
+                {"subject": "Năng lượng", "text": "v tăng gấp đôi, Wđ tăng?", "explanation": "4 lần."},
+                {"subject": "Động học", "text": "Nhanh dần đều, a và v?", "explanation": "Cùng chiều."},
+                {"subject": "Động lực học", "text": "Hệ số ma sát phụ thuộc?", "explanation": "Bản chất vật liệu."},
+                {"subject": "Năng lượng", "text": "Lực cản làm cơ năng?", "explanation": "Giảm đi."},
+                {"subject": "Động học", "text": "Công thức độc lập thời gian rơi?", "explanation": "v^2 = 2gh."},
+                {"subject": "Động lực học", "text": "Chúi người khi phanh do?", "explanation": "Quán tính."},
+                {"subject": "Năng lượng", "text": "Độ biến thiên động năng?", "explanation": "Tổng công ngoại lực."},
+                {"subject": "Động học", "text": "Trái đất quanh mặt trời?", "explanation": "Chuyển động tròn đều."},
+                {"subject": "Động lực học", "text": "Thang máy lên nhanh, N?", "explanation": "N > P."},
+                {"subject": "Năng lượng", "text": "Thế năng đàn hồi?", "explanation": "1/2.k.deltaL^2."},
+                {"subject": "Động học", "text": "Tốc độ góc kim giờ?", "explanation": "pi/21600 rad/s."},
+                {"subject": "Động lực học", "text": "Hợp lực = 0?", "explanation": "Vật cân bằng."},
+                {"subject": "Năng lượng", "text": "Hiệu suất máy cơ?", "explanation": "A_ci / A_tp."}
+            ]
+        };
+
+        // 2. BIẾN QUẢN LÝ TRẠNG THÁI
+        let model, webcam, currentQ;
+        let history = []; // Lưu danh sách các câu đã làm
+        let currentIdx = -1;
+
+        async function init() {
+            model = await tmImage.load(URL + "model.json", URL + "metadata.json");
+            webcam = new tmImage.Webcam(300, 225, true);
+            await webcam.setup(); await webcam.play();
+            document.getElementById("webcam-container").appendChild(webcam.canvas);
+            window.requestAnimationFrame(loop);
+        }
+
+        async function loop() { webcam.update(); window.requestAnimationFrame(loop); }
+
+        async function capture() {
+            const pred = await model.predict(webcam.canvas);
+            const mood = pred[0].probability > 0.5 ? 'hard' : 'easy';
+            
+            currentQ = questionsData[mood][Math.floor(Math.random() * questionsData[mood].length)];
+            history.push(currentQ);
+            currentIdx = history.length - 1;
+
+            document.getElementById('question-text').innerText = currentQ.text;
+            document.getElementById('count').innerText = history.length;
+            document.getElementById('camera-section').style.display = 'none';
+            document.getElementById('quiz-section').style.display = 'block';
+            document.getElementById('btn-back').style.display = currentIdx > 0 ? 'inline' : 'none';
+        }
+
+        function showExplanation() {
+            document.getElementById('explanation-text').innerText = history[currentIdx].explanation;
+            document.getElementById('quiz-section').style.display = 'none';
+            document.getElementById('feedback-section').style.display = 'block';
+        }
+
+        function nextQuestion() {
+            if (history.length >= 15) {
+                renderRadar();
+            } else {
+                document.getElementById('feedback-section').style.display = 'none';
+                document.getElementById('camera-section').style.display = 'block';
+            }
+        }
+
+        function reviewPrevious() {
+            currentIdx--;
+            document.getElementById('question-text').innerText = history[currentIdx].text;
+            document.getElementById('btn-back').style.display = currentIdx > 0 ? 'inline' : 'none';
+        }
+
+        function renderRadar() {
+            document.getElementById('quiz-section').style.display = 'none';
+            document.getElementById('radarChart').style.display = 'block';
+            new Chart(document.getElementById('radarChart'), {
+                type: 'radar',
+                data: {
+                    labels: ['Động lực học', 'Động học', 'Năng lượng'],
+                    datasets: [{ label: 'Kết quả học tập', data: [5, 6, 4] }]
+                }
+            });
+        }
+
+        init();
+    </script>
+</body>
+</html>
